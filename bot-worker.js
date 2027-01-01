@@ -6,18 +6,39 @@ const now=()=>new Date(Date.now()+5*3600e3); // Тошкент вақти
 const mon=()=>now().toISOString().slice(0,7);
 const cost=(s,q)=>{const t=T[s],n=t.norm(+mon().slice(5));return Math.min(q,n)*t.p+Math.max(q-n,0)*t.o};
 const reach=(s,money,used=0)=>{const t=T[s],left=Math.max(t.norm(+mon().slice(5))-used,0);if(money<=0)return 0;return money<=left*t.p?money/t.p:left+(money-left*t.p)/t.o};
-const KB={keyboard:[['🔥 Газ','⚡ Свет'],['📊 Ҳисобим','ℹ️ Ёрдам']],resize_keyboard:true};
+const KB={keyboard:[['📊 Дашборд','📈 Диаграмма'],['🔥 Газ','⚡ Свет'],['ℹ️ Ёрдам']],resize_keyboard:true};
+const OPEN={inline_keyboard:[[{text:'📊 Дашбордни очиш',web_app:{url:'https://hasanovazim70-gif.github.io/uy-hisobi/'}}]]};
 const HELP=`Нима қила оламан:
 
 • Балансни ёзинг: газ 500000  ёки  свет 300000
+• Газ ҳисоблагичидаги рақамни ёзинг: кўрсатгич 24284
+  (ҳар кун ёки ҳафтада ёзсангиз, график чиқади)
+• 📈 Диаграмма · 📊 Дашборд
 • Пул неча кубга етади: 500000
 • Неча сўм бўлади: куб 300  ёки  квт 150
 • 🔥 Газ / ⚡ Свет: қолдиқ ва неча кунга етиши
 
 Эгаси учун: /ulash КОД — кенгайтмадан келган маълумотни кўриш.`;
 
-const send=(env,chat_id,text)=>fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chat_id,text,reply_markup:KB})});
+const send=(env,chat_id,text,markup=KB)=>fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chat_id,text,reply_markup:markup})});
 const get=async(env,k)=>JSON.parse(await env.DB.get(k)||'null');
+
+// қўлда ёзилган кўрсатгичлар орасидаги фарқ кунларга тенг тақсимланади
+const fromReadings=rd=>{const day={},k=Object.keys(rd||{}).sort();for(let i=1;i<k.length;i++){const a=Date.parse(k[i-1]),b=Date.parse(k[i]),n=Math.round((b-a)/864e5),per=(rd[k[i]]-rd[k[i-1]])/n;for(let d=1;d<=n;d++)day[new Date(a+d*864e5).toISOString().slice(0,10)]=Math.round(per*100)/100}return day};
+// фойдаланувчининг ўз ёзганлари + (эгаси бўлса) кабинетдан келгани
+function view(user,cab){
+  const day={...fromReadings(user.rd),...cab?.day},mo={};
+  for(const[d,v]of Object.entries(day))mo[d.slice(0,7)]=(mo[d.slice(0,7)]||0)+v;
+  for(const[m,o]of Object.entries(cab?.mon||{}))mo[m]=o.v;
+  const bal=cab?.bal||(user.gas!=null?{v:user.gas,d:user.gasD||now().toISOString().slice(0,10)}:undefined);
+  return{day,mo,bal,rd:{...user.rd,...cab?.rd}};
+}
+const bars=(rows)=>{const max=Math.max(...rows.map(r=>r[1]),1);return rows.map(([l,v])=>`${l} ${'▇'.repeat(Math.max(Math.round(v/max*12),v>0?1:0))} ${fmt(v)}`).join('\n')};
+function chart(v){
+  const m=Object.keys(v.mo).sort().slice(-12),d=Object.keys(v.day).sort().slice(-10);
+  if(!m.length)return 'Диаграмма учун маълумот йўқ.\n\nГаз ҳисоблагичидаги рақамни ёзинг, масалан: кўрсатгич 24284\nЭртага ёки кейинроқ яна ёзсангиз, сарф ҳисоблаб чиқилади.';
+  return '📈 Газ, ойлар бўйича (м³)\n'+bars(m.map(k=>[k.slice(5)+'.'+k.slice(2,4),v.mo[k]]))+(d.length?'\n\n📅 Охирги кунлар (м³)\n'+bars(d.map(k=>[k.slice(8)+'.'+k.slice(5,7),v.day[k]])):'');
+}
 
 // охирги 7 кунлик ўртача сарф
 const rate=cab=>{const v=Object.keys(cab?.day||{}).sort().slice(-7).map(d=>cab.day[d]);return v.length?v.reduce((a,b)=>a+b,0)/v.length:0};
@@ -45,9 +66,20 @@ async function handle(env,msg){
     return send(env,id,'✅ Уланди. Энди кабинетдан келган маълумот шу ерда кўринади.');
   }
   const cab=user.owner?await get(env,'cab'):null;
+  if(m=low.match(/^(?:кўрсатгич|курсатгич|курсаткич|кўрсаткич|ҳисоблагич)\s+([\d\s.,']+)$/)){
+    const v=number(m[1]),d=now().toISOString().slice(0,10);if(!isFinite(v))return send(env,id,'Рақамни тўғри ёзинг.');
+    const prev=Object.keys(user.rd||{}).sort().filter(x=>x<d).pop();
+    if(prev&&v<user.rd[prev])return send(env,id,`Бу аввалги кўрсатгичдан (${fmt(user.rd[prev])}) кичик. Қайта текширинг.`);
+    user.rd={...user.rd,[d]:v};await env.DB.put('u'+id,JSON.stringify(user));
+    return send(env,id,prev?`✅ Сақланди: ${fmt(v)}\n${prev} дан бери сарф: ${fmt(v-user.rd[prev])} м³ ≈ ${fmt(cost('gas',v-user.rd[prev]))} сўм`:`✅ Сақланди: ${fmt(v)}\nЭртага яна ёзинг, сарфни ҳисоблаб бераман.`);
+  }
+  if(low.includes('дашборд'))return send(env,id,'Графиклар ва жадваллар шу ерда:',OPEN);
+  if(low.includes('диаграмма'))return send(env,id,chart(view(user,cab)));
+  if(/^\d{10}$/.test(low))return send(env,id,'Бу ҳисоб рақамга ўхшайди. Ҳисоб рақамнинг ўзи билан маълумот олиб бўлмайди.\nГаз балансини ёзинг (газ 500000) ёки ҳисоблагич рақамини (кўрсатгич 24284).');
+  if(low==='/start'){await send(env,id,HELP);return send(env,id,'Дашборд:',OPEN)}
   if(m=low.match(/^(газ|свет)\s+(-?[\d\s.,']+)$/)){
     const s=m[1]==='газ'?'gas':'el',v=number(m[2]);if(!isFinite(v))return send(env,id,'Рақамни тўғри ёзинг.');
-    user[s]=v;await env.DB.put('u'+id,JSON.stringify(user));return send(env,id,report(s,user,cab));
+    user[s]=v;if(s==='gas')user.gasD=now().toISOString().slice(0,10);await env.DB.put('u'+id,JSON.stringify(user));return send(env,id,report(s,user,cab));
   }
   if(m=low.match(/^(куб|квт)\s+([\d\s.,']+)$/)){
     const s=m[1]==='куб'?'gas':'el',q=number(m[2]);if(!isFinite(q))return send(env,id,'Рақамни тўғри ёзинг.');
@@ -89,8 +121,10 @@ export default{
       const h={'access-control-allow-origin':APP,'access-control-allow-headers':'x-tg-init'};
       if(req.method==='OPTIONS')return new Response(null,{headers:h});
       const user=await tgUser(env,req.headers.get('x-tg-init')||''),owner=await env.DB.get('owner');
-      if(!user||String(user.id)!==owner)return new Response('no',{status:403,headers:h});
-      return Response.json({db:await get(env,'db'),cab:await get(env,'cab')},{headers:h});
+      if(!user)return new Response('no',{status:403,headers:h});
+      // ҳар ким фақат ўз маълумотини олади; кабинет маълумоти фақат эгасига
+      const own=String(user.id)===owner,u=await get(env,'u'+user.id)||{},cab=own?await get(env,'cab'):null,v=view(u,cab);
+      return Response.json({db:own?await get(env,'db'):null,cab:{at:Date.now(),day:v.day,rd:v.rd,bal:v.bal,mon:cab?.mon,pay:cab?.pay}},{headers:h});
     }
     if(url.pathname==='/sync'&&req.method==='POST'){
       if(!env.KOD||url.searchParams.get('k')!==env.KOD)return new Response('no',{status:403});

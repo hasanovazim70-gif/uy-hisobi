@@ -73,7 +73,7 @@ function tariffCard(s){
 }
 const views={
 home(){
- let h=`<header><div><h1>${esc(db.set.name)}</h1><small>${cabAt?'Кабинетдан: '+new Date(cabAt).toLocaleString('ru-RU'):'Уй ҳисоби'}</small></div>${typeof chrome!=='undefined'&&chrome.storage?'<a class="round" target="_blank" title="Кабинетдан янгилаш" href="https://cabinetaskug.hududgaz.uz/#/my-cabinet">↻</a>':''}</header>`;
+ let h=`<header><div><h1>${esc(db.set.name)}</h1><small>${cabAt?'Янгиланган: '+new Date(cabAt).toLocaleString('ru-RU'):'Уй ҳисоби'}</small></div>${typeof chrome!=='undefined'&&chrome.storage?'<a class="round" target="_blank" title="Кабинетдан янгилаш" href="https://cabinetaskug.hududgaz.uz/#/my-cabinet">↻</a>':''}</header>`;
  const g=balance('gas');
  h+=`<div class="hero"><small>Газ ҳисобидаги пул</small><div>${g?num(g.v):'—'} <em>сўм</em></div>${g?`<small>${dm(g.d)} ҳолатига</small>`:''}</div>`;
  h+='<div class="card list">'+Object.keys(S).map(s=>{const b=balance(s);return `<button class="rowbtn" data-hist="${s}">${badge(s)}<span>${S[s].n}</span>${b?`<b class="${b.v<0?'bad':''}">${num(b.v)} <em>сўм</em></b>`:'<span class="link">Қўшиш +</span>'}</button>`}).join('')+'</div>';
