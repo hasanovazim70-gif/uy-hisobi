@@ -29,7 +29,7 @@ const fromReadings=rd=>{const day={},k=Object.keys(rd||{}).sort();for(let i=1;i<
 function view(user,cab){
   const day={...fromReadings(user.rd),...cab?.day},mo={};
   for(const[d,v]of Object.entries(day))mo[d.slice(0,7)]=(mo[d.slice(0,7)]||0)+v;
-  for(const[m,o]of Object.entries(cab?.mon||{}))mo[m]=o.v;
+  for(const[m,o]of Object.entries({...user.hist?.mon,...cab?.mon}))mo[m]=o.v;
   const bal=cab?.bal||(user.gas!=null?{v:user.gas,d:user.gasD||now().toISOString().slice(0,10)}:undefined);
   return{day,mo,bal,rd:{...user.rd,...cab?.rd}};
 }
@@ -37,7 +37,26 @@ const bars=(rows)=>{const max=Math.max(...rows.map(r=>r[1]),1);return rows.map((
 function chart(v){
   const m=Object.keys(v.mo).sort().slice(-12),d=Object.keys(v.day).sort().slice(-10);
   if(!m.length)return 'Диаграмма учун маълумот йўқ.\n\nГаз ҳисоблагичидаги рақамни ёзинг, масалан: кўрсатгич 24284\nЭртага ёки кейинроқ яна ёзсангиз, сарф ҳисоблаб чиқилади.';
-  return '📈 Газ, ойлар бўйича (м³)\n'+bars(m.map(k=>[k.slice(5)+'.'+k.slice(2,4),v.mo[k]]))+(d.length?'\n\n📅 Охирги кунлар (м³)\n'+bars(d.map(k=>[k.slice(8)+'.'+k.slice(5,7),v.day[k]])):'');
+  const y=years(v.mo);
+  return (y.length>1?'📆 Газ, йиллар бўйича (м³)\n'+bars(y)+'\n\n':'')+'📈 Газ, ойлар бўйича (м³)\n'+bars(m.map(k=>[k.slice(5)+'.'+k.slice(2,4),v.mo[k]]))+(d.length?'\n\n📅 Охирги кунлар (м³)\n'+bars(d.map(k=>[k.slice(8)+'.'+k.slice(5,7),v.day[k]])):'');
+}
+
+// йиллик жами (тарих юкланган бўлса)
+const years=mo=>{const y={};for(const[m,v]of Object.entries(mo))y[m.slice(0,4)]=(y[m.slice(0,4)]||0)+v;return Object.keys(y).sort().map(k=>[k,y[k]])};
+
+// ботга юборилган тарих файлидан фақат газ сарфи ва тўловлари олинади
+async function history(env,doc){
+  if(!/\.json$/i.test(doc.file_name||'')||doc.file_size>2e5)return null;
+  const f=await(await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/getFile?file_id=${encodeURIComponent(doc.file_id)}`)).json();
+  if(!f.ok)return null;
+  let x;try{x=await(await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${f.result.file_path}`)).json()}catch(e){return null}
+  const mon={},pay={};
+  for(const i of Array.isArray(x?.items)?x.items:[]){
+    if(i?.s!=='gas'||!Number.isFinite(i.v)||!/^\d{4}-\d\d-\d\d$/.test(i.d))continue;
+    if(i.k==='use')mon[i.d.slice(0,7)]={v:i.v,c:Number.isFinite(i.c)?i.c:undefined};
+    if(i.k==='pay')pay[i.d]={v:i.v,d:i.d};
+  }
+  return Object.keys(mon).length?{mon,pay}:null;
 }
 
 // охирги 7 кунлик ўртача сарф
@@ -66,6 +85,13 @@ async function handle(env,msg){
     return send(env,id,'✅ Уланди. Энди кабинетдан келган маълумот шу ерда кўринади.');
   }
   const cab=user.owner?await get(env,'cab'):null;
+  if(msg.document){
+    const h=await history(env,msg.document);
+    if(!h)return send(env,id,'Бу файлни ўқиб бўлмади.');
+    user.hist={mon:{...user.hist?.mon,...h.mon},pay:{...user.hist?.pay,...h.pay}};await env.DB.put('u'+id,JSON.stringify(user));
+    await send(env,id,`✅ Тарих юкланди: ${Object.keys(h.mon).length} ой.`);
+    return send(env,id,chart(view(user,cab)));
+  }
   if(m=low.match(/^(?:кўрсатгич|курсатгич|курсаткич|кўрсаткич|ҳисоблагич)\s+([\d\s.,']+)$/)){
     const v=number(m[1]),d=now().toISOString().slice(0,10);if(!isFinite(v))return send(env,id,'Рақамни тўғри ёзинг.');
     const prev=Object.keys(user.rd||{}).sort().filter(x=>x<d).pop();
@@ -124,7 +150,7 @@ export default{
       if(!user)return new Response('no',{status:403,headers:h});
       // ҳар ким фақат ўз маълумотини олади; кабинет маълумоти фақат эгасига
       const own=String(user.id)===owner,u=await get(env,'u'+user.id)||{},cab=own?await get(env,'cab'):null,v=view(u,cab);
-      return Response.json({db:own?await get(env,'db'):null,cab:{at:Date.now(),day:v.day,rd:v.rd,bal:v.bal,mon:cab?.mon,pay:cab?.pay}},{headers:h});
+      return Response.json({db:own?await get(env,'db'):null,cab:{at:Date.now(),day:v.day,rd:v.rd,bal:v.bal,mon:{...u.hist?.mon,...cab?.mon},pay:{...u.hist?.pay,...cab?.pay}}},{headers:h});
     }
     if(url.pathname==='/sync'&&req.method==='POST'){
       if(!env.KOD||url.searchParams.get('k')!==env.KOD)return new Response('no',{status:403});
