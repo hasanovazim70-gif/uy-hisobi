@@ -62,6 +62,18 @@ async function handle(env,msg){
 
 const hookSecret=async env=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('hook'+env.BOT_TOKEN)))].map(b=>b.toString(16).padStart(2,'0')).join('');
 
+const APP='https://hasanovazim70-gif.github.io';
+const hmac=async(key,data)=>new Uint8Array(await crypto.subtle.sign('HMAC',await crypto.subtle.importKey('raw',key,{name:'HMAC',hash:'SHA-256'},false,['sign']),new TextEncoder().encode(data)));
+// Telegram мини апп имзоси (initData) текширилади; маълумот фақат эгасига берилади
+async function tgUser(env,init){
+  const p=new URLSearchParams(init),hash=p.get('hash');p.delete('hash');
+  const check=[...p.entries()].map(([k,v])=>k+'='+v).sort().join('\n');
+  const key=await hmac(new TextEncoder().encode('WebAppData'),env.BOT_TOKEN);
+  const sign=[...await hmac(key,check)].map(b=>b.toString(16).padStart(2,'0')).join('');
+  if(sign!==hash||Date.now()/1000-Number(p.get('auth_date'))>86400)return null;
+  return JSON.parse(p.get('user')||'null');
+}
+
 export default{
   async fetch(req,env){
     const url=new URL(req.url);
@@ -73,10 +85,18 @@ export default{
       if(req.headers.get('x-telegram-bot-api-secret-token')!==await hookSecret(env))return new Response('no',{status:403});
       const u=await req.json();if(u.message)await handle(env,u.message);return new Response('ok');
     }
+    if(url.pathname==='/data'){
+      const h={'access-control-allow-origin':APP,'access-control-allow-headers':'x-tg-init'};
+      if(req.method==='OPTIONS')return new Response(null,{headers:h});
+      const user=await tgUser(env,req.headers.get('x-tg-init')||''),owner=await env.DB.get('owner');
+      if(!user||String(user.id)!==owner)return new Response('no',{status:403,headers:h});
+      return Response.json({db:await get(env,'db'),cab:await get(env,'cab')},{headers:h});
+    }
     if(url.pathname==='/sync'&&req.method==='POST'){
       if(!env.KOD||url.searchParams.get('k')!==env.KOD)return new Response('no',{status:403});
       const c=await req.json(),old=await get(env,'cab')||{};
-      await env.DB.put('cab',JSON.stringify({bal:c.bal||old.bal,day:{...old.day,...c.day},mon:{...old.mon,...c.mon}}));
+      if(c.db)await env.DB.put('db',JSON.stringify(c.db));
+      await env.DB.put('cab',JSON.stringify({at:Date.now(),bal:c.bal||old.bal,day:{...old.day,...c.day},mon:{...old.mon,...c.mon},rd:{...old.rd,...c.rd},pay:{...old.pay,...c.pay}}));
       return new Response('ok');
     }
     return new Response('Уй ҳисоби боти ишлаяпти');

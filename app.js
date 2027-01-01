@@ -9,7 +9,8 @@ const def=()=>({items:[],set:{gasP:1100,gasOver:2000,gasNorm:500,elP:650,elOver:
 let db=def(),saved=true,tab='home',sel='gas',msg='',mode='m',kind='bar',money=true,month='',year=0,cabAt=0;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db));saved=true}catch(e){saved=false}};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db));saved=true}catch(e){saved=false}
+ if(typeof chrome!=='undefined'&&chrome.storage&&db.set.botUrl)chrome.storage.local.set({db:{items:db.items.filter(i=>!i.demo),set:{...db.set,botUrl:''}}})};
 function valid(x){return x&&Array.isArray(x.items)&&x.items.every(i=>S[i.s]&&['bal','pay','use','day'].includes(i.k)&&isFinite(i.v)&&/^\d{4}-\d\d-\d\d$/.test(i.d)&&isFinite(i.id))}
 function adopt(x){const set=def().set;for(const k in set){const v=x.set?.[k];if(typeof set[k]==='number'?isFinite(v):typeof v==='string')set[k]=typeof set[k]==='number'?+v:v}db={items:x.items,set}}
 try{const x=JSON.parse(localStorage.getItem(KEY)||'null');if(valid(x))adopt(x)}catch(e){saved=false}
@@ -168,7 +169,7 @@ document.addEventListener('change',e=>{
  if(t.id==='file'){const f=t.files[0];if(f)f.text().then(v=>{$('bk').value=v;document.querySelector('[data-a=load]').click()});return}
  if(t.dataset.pick){if(t.dataset.pick==='month')month=t.value;else year=+t.value;render();return}
  const k=t.dataset.set;if(!k)return;
- if(typeof db.set[k]==='string'){db.set[k]=t.value.trim();save();if(k==='botUrl'&&ext)chrome.storage.local.set({botUrl:db.set.botUrl});return}
+ if(typeof db.set[k]==='string'){db.set[k]=t.value.trim();save();if(k==='botUrl'&&ext){chrome.storage.local.set({botUrl:db.set.botUrl});save()}return}
  const v=Number(t.value);if(isFinite(v)&&v>=0){db.set[k]=v;save()}
 });
 /* Ҳудудгаз кабинетидан кенгайтма йиққан маълумот */
@@ -185,5 +186,10 @@ function merge(c){
  const r=Object.keys(c.rd||{}).sort().pop();if(r&&r>=db.set.meterD){db.set.meter=c.rd[r];db.set.meterD=r}
  save();
 }
+/* мини апп: эгасининг маълумоти ўз ботидан олинади */
+const tg=typeof window!=='undefined'&&window.Telegram?.WebApp?.initData;
+if(tg&&window.BOT_API)fetch(window.BOT_API+'/data',{headers:{'x-tg-init':tg}}).then(r=>r.ok?r.json():null).then(x=>{
+ if(!x)return;if(x.db&&valid(x.db))adopt(x.db);if(x.cab)merge(x.cab);save();render();
+}).catch(()=>{});
 if(ext){chrome.storage.local.get('cab',r=>{merge(r.cab);render()});chrome.storage.onChanged.addListener(ch=>{if(ch.cab){merge(ch.cab.newValue);render()}})}
 render();
